@@ -1,0 +1,3 @@
+seed,drift_ml,interval,policy,filled,scrap,scrap_pct,downtime_min,acceptable,delay_s,pauses,false_pauses,healthy_false_pauses
+42,0.2,30,Baseline,5736,5,0.08716875871687588,2.0,5731,150,1,0,0
+42,0.2,30,Twin-assisted,5736,0,0.0,2.0,5736,85,1,0,0

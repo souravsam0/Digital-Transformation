@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bottle-Filling Station — Live Digital Twin Telemetry</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --border: #d8dee4;
+    --text: #1c242b;
+    --muted: #5c6773;
+    --accent: #0f766e;
+    --amber: #b45309;
+    --amber-bg: #fef3c7;
+    --red: #b91c1c;
+    --red-bg: #fee2e2;
+    --green: #047857;
+    --green-bg: #d1fae5;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 14px 18px 26px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .page { max-width: 1320px; margin: 0 auto; }
+
+  /* Header */
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 12px;
+  }
+  .header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; color: #111827; }
+  .header .sub { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .header-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .tag {
+    font-family: var(--mono);
+    font-size: 0.77rem;
+    padding: 4px 9px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .tag.live { border-color: #6ee7b7; background: #ecfdf5; color: var(--green); }
+  .state-tag {
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .state-tag.run { background: var(--green-bg); color: var(--green); }
+  .state-tag.warn { background: var(--amber-bg); color: var(--amber); }
+  .state-tag.repair { background: var(--red-bg); color: var(--red); }
+  .state-tag.done { background: #e5e7eb; color: #374151; }
+
+  .shift-bar-wrap {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .shift-track { flex: 1; height: 7px; background: #e5e7eb; border-radius: 3px; overflow: hidden; }
+  .shift-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.2s linear; }
+  .shift-meta { font-family: var(--mono); font-size: 0.8rem; color: #374151; white-space: nowrap; }
+
+  /* KPI Strip */
+  .metrics-row {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 1080px) { .metrics-row { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 640px) { .metrics-row { grid-template-columns: repeat(2, 1fr); } }
+  .metric-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 9px 11px;
+  }
+  .metric-box .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .metric-box .v { font-family: var(--mono); font-size: 1.2rem; font-weight: 700; color: #111827; margin: 2px 0; }
+  .metric-box .d { font-size: 0.76rem; color: var(--muted); }
+  .leds { display: inline-flex; gap: 4px; margin-left: 7px; vertical-align: middle; }
+  .led { width: 9px; height: 9px; border-radius: 2px; background: #e2e8f0; border: 1px solid #cbd5e1; display: inline-block; }
+  .led.on { background: #d97706; border-color: #b45309; }
+  .led.trip { background: #dc2626; border-color: #991b1b; }
+
+  /* Panels */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 11px 13px;
+  }
+  .panel-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #1f2937;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .panel-title .meta { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); font-family: var(--mono); font-size: 0.76rem; }
+
+  /* Grid Layout */
+  .row-main {
+    display: grid;
+    grid-template-columns: 155px 1fr 310px;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .row-secondary {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .row-bottom {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  @media (max-width: 1080px) {
+    .row-main, .row-secondary, .row-bottom { grid-template-columns: 1fr; }
+  }
+
+  /* Gauge */
+  .gauge-wrap { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .gauge-box {
+    position: relative;
+    width: 68px;
+    height: 196px;
+    border: 1px solid #cbd5e1;
+    border-radius: 3px;
+    background: #f8fafc;
+    overflow: hidden;
+  }
+  .gauge-band { position: absolute; left: 0; right: 0; background: rgba(15, 118, 110, 0.12); border-top: 1px dashed #64748b; border-bottom: 1px dashed #64748b; }
+  .gauge-alert { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--amber); }
+  .gauge-target { position: absolute; left: 0; right: 0; border-top: 1.5px solid #1e293b; }
+  .gauge-fill { position: absolute; left: 10px; right: 10px; bottom: 0; background: var(--accent); transition: height 0.15s ease; }
+  .gauge-readout { font-family: var(--mono); font-size: 0.82rem; font-weight: 600; }
+  .tank-bar { width: 100%; height: 8px; background: #e2e8f0; border-radius: 2px; overflow: hidden; }
+  .tank-bar > div { height: 100%; background: #0284c7; transition: width 0.2s ease; }
+
+  /* Charts */
+  .chart-wrap { position: relative; overflow-x: auto; }
+  .chart-wrap svg { width: 100%; height: auto; display: block; }
+  .tooltip {
+    position: absolute;
+    pointer-events: none;
+    background: #111827;
+    color: #fff;
+    padding: 6px 9px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    line-height: 1.4;
+    display: none;
+    white-space: nowrap;
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 0.76rem; color: var(--muted); }
+  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+  /* Distribution Stacked Bar */
+  .dist-bar { display: flex; height: 20px; border-radius: 3px; overflow: hidden; border: 1px solid #cbd5e1; margin: 8px 0; }
+  .dist-ok { background: #0f766e; }
+  .dist-warn { background: #d97706; }
+  .dist-scrap { background: #b91c1c; }
+  .dist-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; font-size: 0.78rem; }
+  .dist-stats div { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 3px; padding: 6px 8px; }
+  .dist-stats strong { display: block; font-family: var(--mono); font-size: 0.96rem; color: #111827; }
+
+  /* Event Log */
+  .log-list { list-style: none; margin: 0; padding: 0; max-height: 245px; overflow-y: auto; }
+  .log-list li { padding: 6px 8px; border-left: 3px solid #cbd5e1; background: #f8fafc; margin-bottom: 5px; font-size: 0.8rem; }
+  .log-list li.twin { border-left-color: var(--accent); background: #f0fdfa; }
+  .log-list li.insp { border-left-color: var(--red); background: #fef2f2; }
+  .log-list li.onset { border-left-color: var(--amber); background: #fffbeb; }
+  .log-list li.ok { border-left-color: var(--green); background: #ecfdf5; }
+  .log-time { font-family: var(--mono); font-weight: 600; font-size: 0.76rem; color: #1e293b; }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+  th, td { text-align: left; padding: 5.5px 8px; border-bottom: 1px solid #e5e7eb; }
+  th { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-size: 0.8rem; }
+  .good { color: var(--green); font-weight: 700; }
+  .bad { color: var(--red); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="header">
+    <div>
+      <h1>Bottle-Filling Station — Live Digital Twin Telemetry</h1>
+      <div class="sub">Read-only Operations Monitor · Controlled from Unity Station · Same-WiFi LAN Enabled</div>
+    </div>
+    <div class="header-right">
+      <span id="connTag" class="tag">Connecting to Unity (:8001)...</span>
+      <span id="clockTag" class="tag">00:00:00 / 08:00:00</span>
+      <span id="stateTag" class="state-tag run">Waiting</span>
+    </div>
+  </div>
+
+  <div class="shift-bar-wrap">
+    <span class="shift-meta">Shift Progress</span>
+    <div class="shift-track"><div id="shiftFill" class="shift-fill"></div></div>
+    <span id="shiftPct" class="shift-meta">0.0%</span>
+  </div>
+
+  <div class="metrics-row">
+    <div class="metric-box">
+      <div class="k">Bottle &amp; Throughput</div>
+      <div class="v" id="kpiBottle">#0</div>
+      <div class="d" id="kpiThroughput">0 acceptable</div>
+    </div>
+    <div class="metric-box">
+      <div class="k">Measured Fill</div>
+      <div class="v" id="kpiFill">500.00 mL</div>
+      <div class="d" id="kpiExpected">Twin: 500.0 mL</div>
+    </div>
+    <div class="metric-box">
+      <div class="k">Residual (Meas - Twin)</div>
+      <div class="v" id="kpiResidual">0.00 mL</div>
+      <div class="d" id="kpiDrift">Drift rate: 0.20 mL/btl</div>
+    </div>
+    <div class="metric-box">
+      <div class="k">Low-Fill Streak (&gt;3 mL)</div>
+      <div class="v"><span id="kpiStreak">0 / 3</span><span class="leds"><span class="led" id="led1"></span><span class="led" id="led2"></span><span class="led" id="led3"></span></span></div>
+      <div class="d" id="kpiStreakDetail">Alert below 497.0 mL</div>
+    </div>
+    <div class="metric-box">
+      <div class="k">Live Scrap &amp; Yield</div>
+      <div class="v" id="kpiScrap">0</div>
+      <div class="d" id="kpiYield">Yield: 100.00% · False: 0</div>
+    </div>
+    <div class="metric-box">
+      <div class="k">Rolling Window (30 btl)</div>
+      <div class="v" id="kpiMean">500.00 mL</div>
+      <div class="d" id="kpiSd">SD: 0.00 mL · Fault: None</div>
+    </div>
+  </div>
+
+  <div class="row-main">
+    <div class="panel">
+      <div class="panel-title">Fill Gauge</div>
+      <div class="gauge-wrap">
+        <div class="gauge-box">
+          <div class="gauge-band" id="gBand"></div>
+          <div class="gauge-alert" id="gAlert"></div>
+          <div class="gauge-target" id="gTarget"></div>
+          <div class="gauge-fill" id="gFill"></div>
+        </div>
+        <div class="gauge-readout" id="gReadout">500.00 mL</div>
+        <div style="width:100%;font-size:0.74rem;color:var(--muted);">
+          <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>Surge Tank</span><span id="tankPct">92%</span></div>
+          <div class="tank-bar"><div id="tankBar" style="width:92%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>5-Minute Rolling Fill Telemetry</span>
+        <span class="meta" id="windowLabel">00:00:00 – 00:05:00</span>
+      </div>
+      <div class="chart-wrap">
+        <svg id="chart" viewBox="0 0 760 228" role="img" aria-label="Measured fill versus twin prediction"></svg>
+        <div id="tooltip" class="tooltip"></div>
+      </div>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch" style="background:#0f766e"></span> On target</span>
+        <span class="legend-item"><span class="swatch" style="background:#b45309"></span> &gt;3 mL below twin</span>
+        <span class="legend-item"><span class="swatch" style="background:#b91c1c"></span> Outside ±5 mL</span>
+        <span class="legend-item"><span class="swatch" style="background:#1e293b;height:2px"></span> Twin line</span>
+        <span class="legend-item"><span class="swatch" style="background:#fed7aa"></span> 120 s repair</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>Live Unity Event Log</span>
+        <span class="meta" id="eventCount">0</span>
+      </div>
+      <ul id="eventLog" class="log-list"></ul>
+    </div>
+  </div>
+
+  <div class="row-secondary">
+    <div class="panel">
+      <div class="panel-title">
+        <span>Residual Deviation Bars (Measured − Twin)</span>
+        <span class="meta">Last 30 bottles</span>
+      </div>
+      <div class="chart-wrap">
+        <svg id="resChart" viewBox="0 0 460 155" role="img" aria-label="Residual deviation bar chart"></svg>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>Rolling Window Quality Mix</span>
+        <span class="meta" id="distTotal">0 samples</span>
+      </div>
+      <div class="dist-bar">
+        <div id="distOkBar" class="dist-ok" style="width:100%"></div>
+        <div id="distWarnBar" class="dist-warn" style="width:0%"></div>
+        <div id="distScrapBar" class="dist-scrap" style="width:0%"></div>
+      </div>
+      <div class="dist-stats">
+        <div><span>On-Target</span><strong id="distOkCnt">0</strong></div>
+        <div><span>Low Warn</span><strong id="distWarnCnt">0</strong></div>
+        <div><span>Scrap</span><strong id="distScrapCnt">0</strong></div>
+      </div>
+      <div style="margin-top:10px;">
+        <div class="panel-title" style="margin-bottom:4px;"><span>Fill Histogram (490–510 mL)</span><span class="meta">2 mL bins</span></div>
+        <svg id="histChart" viewBox="0 0 360 74" role="img" aria-label="Fill volume histogram"></svg>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>Session Scrap &amp; Yield Trend</span>
+        <span class="meta" id="trendMeta">Live stream</span>
+      </div>
+      <div class="chart-wrap">
+        <svg id="scrapChart" viewBox="0 0 380 155" role="img" aria-label="Cumulative scrap and yield trend"></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="row-bottom">
+    <div class="panel">
+      <div class="panel-title">
+        <span>Live Unity Station Status</span>
+        <span class="meta" id="snapClock">00:00:00</span>
+      </div>
+      <table>
+        <thead><tr><th>Parameter</th><th class="num">Current Value</th></tr></thead>
+        <tbody id="liveTable"></tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <div class="panel-title">
+        <span>Reference 8-Hour Benchmark</span>
+        <span class="meta">Seed 42 (Baseline vs Twin)</span>
+      </div>
+      <table>
+        <thead><tr><th>Metric</th><th class="num">Baseline</th><th class="num">Twin-assisted</th></tr></thead>
+        <tbody id="finalTable"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const runs = __DATA__, cfg = __SETTINGS__;
+const UNITY_URL = window.location.protocol.startsWith("http") && window.location.port === "8001"
+  ? ""
+  : "http://127.0.0.1:8001";
+const get = id => document.getElementById(id);
+const timestamp = t => new Date(Math.max(0, t) * 1000).toISOString().slice(11, 19);
+
+let unityState = null;
+let syncCount = 0;
+let sessionHistory = []; // [{t, scrap, acceptable}]
+
+const finalMetrics = [
+  ["Filled bottles", "filled", false],
+  ["Scrapped bottles (actual)", "scrap", true],
+  ["Scrap rate (%)", "scrap_pct", true],
+  ["Downtime (min)", "downtime_min", false],
+  ["Acceptable bottles", "acceptable", false],
+  ["Detection delay (s)", "delay_s", false],
+  ["Healthy false pauses", "healthy_false_pauses", false]
+];
+
+get("finalTable").innerHTML = finalMetrics.map(([name, key, highlightScrap]) => {
+  const b = runs["Baseline"].result[key];
+  const tw = runs["Twin-assisted"].result[key];
+  const fmt = v => v === null ? "Missed" : Number(v.toFixed(3));
+  const twCls = highlightScrap && tw === 0 ? " class='num good'" : (key === "acceptable" && tw > b ? " class='num good'" : " class='num'");
+  const bCls = highlightScrap && b > 0 ? " class='num bad'" : " class='num'";
+  return `<tr><td>${name}</td><td${bCls}>${fmt(b)}</td><td${twCls}>${fmt(tw)}</td></tr>`;
+}).join("");
+
+function updateGauge(measured, expected, tankPct) {
+  const minG = expected - 10, maxG = expected + 10;
+  const pct = v => Math.max(0, Math.min(100, (v - minG) / (maxG - minG) * 100));
+  const tolBot = pct(expected - cfg.tolerance), tolTop = pct(expected + cfg.tolerance);
+  get("gBand").style.bottom = tolBot + "%";
+  get("gBand").style.height = (tolTop - tolBot) + "%";
+  get("gAlert").style.bottom = pct(expected - 3) + "%";
+  get("gTarget").style.bottom = pct(expected) + "%";
+
+  const fillEl = get("gFill");
+  fillEl.style.height = pct(measured) + "%";
+  const outTol = Math.abs(measured - expected) > cfg.tolerance;
+  const lowWarn = expected - measured > 3;
+  fillEl.style.background = outTol ? "#b91c1c" : lowWarn ? "#b45309" : "#0f766e";
+  get("gReadout").textContent = `${measured.toFixed(2)} mL`;
+
+  const tk = tankPct !== undefined ? Math.max(0, Math.min(100, tankPct)) : 92;
+  get("tankPct").textContent = `${tk.toFixed(0)}%`;
+  get("tankBar").style.width = `${tk}%`;
+}
+
+function renderMainChart(visible, start, t, expected, events) {
+  const allVals = visible.map(r => r[1]);
+  const low = Math.min(expected - cfg.tolerance - 2, ...allVals.map(v => v - 1));
+  const high = Math.max(expected + cfg.tolerance + 2, ...allVals.map(v => v + 1));
+
+  const x = s => 48 + (s - start) * 696 / 300;
+  const y = v => 194 - (v - low) * 168 / (high - low);
+
+  let svg = "";
+  const yTolTop = y(expected + cfg.tolerance), yTolBot = y(expected - cfg.tolerance);
+  svg += `<rect x="48" y="${yTolTop}" width="696" height="${yTolBot - yTolTop}" fill="rgba(15,118,110,0.08)"/>`;
+
+  for (const r of events) {
+    if (r[2] && !r[2].includes("complete") && r[0] + cfg.repair > start) {
+      const left = x(Math.max(start, r[0])), right = x(Math.min(t, r[0] + cfg.repair));
+      svg += `<rect x="${left}" y="20" width="${Math.max(0, right - left)}" height="176" fill="rgba(254,215,170,0.55)"/>`;
+    }
+  }
+
+  if (cfg.onset >= start && cfg.onset <= start + 300) {
+    const fx = x(cfg.onset);
+    svg += `<line x1="${fx}" x2="${fx}" y1="20" y2="196" stroke="#b45309" stroke-dasharray="4 3" stroke-width="1.3"/>`;
+    svg += `<text x="${fx + 4}" y="31" font-size="10" fill="#b45309" font-weight="600">Fault Onset</text>`;
+  }
+
+  const refs = [
+    [expected + cfg.tolerance, "#64748b", "4 4", (expected + cfg.tolerance).toFixed(0)],
+    [expected, "#1e293b", "none", expected.toFixed(0)],
+    [expected - 3, "#b45309", "3 3", (expected - 3).toFixed(0)],
+    [expected - cfg.tolerance, "#64748b", "4 4", (expected - cfg.tolerance).toFixed(0)]
+  ];
+  for (const [val, stroke, dash, label] of refs) {
+    const ry = y(val);
+    svg += `<text x="42" y="${ry + 3.5}" text-anchor="end" font-size="10" fill="${stroke}">${label}</text>`;
+    svg += `<line x1="48" x2="744" y1="${ry}" y2="${ry}" stroke="${stroke}" stroke-dasharray="${dash}" stroke-width="${val === expected ? 1.5 : 1}"/>`;
+  }
+
+  if (visible.length > 1) {
+    const pts = visible.map(r => `${x(r[0]).toFixed(1)},${y(r[1]).toFixed(1)}`).join(" ");
+    svg += `<polyline fill="none" stroke="#0f766e" stroke-width="1.5" stroke-opacity="0.55" points="${pts}"/>`;
+  }
+  for (let i = 0; i < visible.length; i++) {
+    const r = visible[i];
+    const outTol = Math.abs(r[1] - expected) > cfg.tolerance;
+    const lowWarn = expected - r[1] > 3;
+    const fill = outTol ? "#b91c1c" : lowWarn ? "#b45309" : "#0f766e";
+    const isLatest = i === visible.length - 1;
+    if (isLatest) svg += `<circle cx="${x(r[0])}" cy="${y(r[1])}" r="6.8" fill="none" stroke="${fill}" stroke-width="1.4" stroke-opacity="0.45"/>`;
+    svg += `<circle class="pt" data-t="${r[0]}" data-v="${r[1]}" data-e="${r[2] || ""}" cx="${x(r[0])}" cy="${y(r[1])}" r="${isLatest ? 4.2 : 3.2}" fill="${fill}" stroke="#fff" stroke-width="0.8"/>`;
+  }
+
+  for (let i = 0; i <= 5; i++) {
+    const ts = start + i * 60;
+    const anchor = i === 0 ? "start" : i === 5 ? "end" : "middle";
+    svg += `<text x="${x(ts)}" y="216" text-anchor="${anchor}" font-size="10" fill="#5c6773">${timestamp(ts)}</text>`;
+  }
+
+  const chart = get("chart");
+  chart.innerHTML = svg;
+  const tip = get("tooltip");
+  chart.querySelectorAll(".pt").forEach(el => {
+    el.addEventListener("mouseenter", () => {
+      const rt = Number(el.dataset.t), val = Number(el.dataset.v), evt = el.dataset.e;
+      const res = val - expected;
+      tip.innerHTML = `${timestamp(rt)} | ${val.toFixed(3)} mL (${res >= 0 ? "+" : ""}${res.toFixed(2)} mL)${evt ? `<br>${evt}` : ""}`;
+      tip.style.display = "block";
+    });
+    el.addEventListener("mousemove", ev => {
+      const rect = chart.parentElement.getBoundingClientRect();
+      tip.style.left = (ev.clientX - rect.left + 12) + "px";
+      tip.style.top = (ev.clientY - rect.top - 10) + "px";
+    });
+    el.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  });
+}
+
+function renderResidualBars(recent, expected) {
+  const slice = recent.slice(-30);
+  const maxAbs = Math.max(6, ...slice.map(r => Math.abs(r[1] - expected) + 0.5));
+  const y = d => 78 - (d / maxAbs) * 62;
+  const y0 = y(0);
+  let svg = "";
+  svg += `<line x1="34" x2="448" y1="${y(5)}" y2="${y(5)}" stroke="#cbd5e1" stroke-dasharray="3 3"/>`;
+  svg += `<line x1="34" x2="448" y1="${y(-5)}" y2="${y(-5)}" stroke="#cbd5e1" stroke-dasharray="3 3"/>`;
+  svg += `<line x1="34" x2="448" y1="${y(-3)}" y2="${y(-3)}" stroke="#b45309" stroke-dasharray="3 3"/>`;
+  svg += `<line x1="34" x2="448" y1="${y0}" y2="${y0}" stroke="#334155" stroke-width="1"/>`;
+  svg += `<text x="29" y="${y(5)+3}" text-anchor="end" font-size="9.5" fill="#64748b">+5</text>`;
+  svg += `<text x="29" y="${y0+3}" text-anchor="end" font-size="9.5" fill="#334155">0</text>`;
+  svg += `<text x="29" y="${y(-3)+3}" text-anchor="end" font-size="9.5" fill="#b45309">-3</text>`;
+  svg += `<text x="29" y="${y(-5)+3}" text-anchor="end" font-size="9.5" fill="#64748b">-5</text>`;
+
+  const step = 408 / 30;
+  for (let i = 0; i < slice.length; i++) {
+    const d = slice[i][1] - expected;
+    const x = 38 + i * step;
+    const col = Math.abs(d) > cfg.tolerance ? "#b91c1c" : (-d > 3 ? "#b45309" : "#0f766e");
+    const yd = y(d);
+    const top = Math.min(y0, yd), h = Math.max(1.5, Math.abs(yd - y0));
+    svg += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${(step * 0.68).toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" rx="1"/>`;
+  }
+  get("resChart").innerHTML = svg;
+}
+
+function renderDistributionAndHistogram(recent, expected) {
+  const slice = recent.slice(-30);
+  let ok = 0, warn = 0, scrap = 0;
+  const bins = new Array(10).fill(0); // 490..510 step 2 relative to expected
+  for (const r of slice) {
+    const v = r[1];
+    const d = v - expected;
+    if (Math.abs(d) > cfg.tolerance) scrap++;
+    else if (-d > 3) warn++;
+    else ok++;
+
+    const idx = Math.max(0, Math.min(9, Math.floor((d + 10) / 2)));
+    bins[idx]++;
+  }
+  const n = Math.max(1, slice.length);
+  get("distTotal").textContent = `${slice.length} samples`;
+  get("distOkBar").style.width = `${(ok / n * 100).toFixed(1)}%`;
+  get("distWarnBar").style.width = `${(warn / n * 100).toFixed(1)}%`;
+  get("distScrapBar").style.width = `${(scrap / n * 100).toFixed(1)}%`;
+  get("distOkCnt").textContent = ok;
+  get("distWarnCnt").textContent = warn;
+  get("distScrapCnt").textContent = scrap;
+
+  const maxB = Math.max(1, ...bins);
+  let svg = "";
+  for (let i = 0; i < 10; i++) {
+    const bx = 12 + i * 34;
+    const bh = (bins[i] / maxB) * 48;
+    const midDelta = -9 + i * 2;
+    const col = Math.abs(midDelta) > cfg.tolerance ? "#b91c1c" : (-midDelta > 3 ? "#b45309" : "#0f766e");
+    svg += `<rect x="${bx}" y="${56 - bh}" width="26" height="${Math.max(1, bh)}" fill="${col}" fill-opacity="0.85" rx="1"/>`;
+    if (i % 2 === 0) {
+      svg += `<text x="${bx + 13}" y="70" text-anchor="middle" font-size="9" fill="#5c6773">${(expected - 10 + i * 2).toFixed(0)}</text>`;
+    }
+  }
+  get("histChart").innerHTML = svg;
+}
+
+function renderScrapTrend() {
+  const pts = sessionHistory;
+  if (pts.length === 0) return;
+  const minT = pts[0].t, maxT = Math.max(minT + 10, pts[pts.length - 1].t);
+  const maxScrap = Math.max(5, ...pts.map(p => p.scrap));
+  const x = t => 38 + ((t - minT) / (maxT - minT)) * 326;
+  const y = sc => 130 - (sc / maxScrap) * 108;
+
+  let svg = "";
+  svg += `<line x1="38" x2="364" y1="130" y2="130" stroke="#cbd5e1"/>`;
+  svg += `<line x1="38" x2="364" y1="22" y2="22" stroke="#eef2f6"/>`;
+  svg += `<text x="33" y="25" text-anchor="end" font-size="9.5" fill="#64748b">${maxScrap}</text>`;
+  svg += `<text x="33" y="133" text-anchor="end" font-size="9.5" fill="#64748b">0</text>`;
+  svg += `<text x="38" y="147" text-anchor="start" font-size="9.5" fill="#5c6773">${timestamp(minT)}</text>`;
+  svg += `<text x="364" y="147" text-anchor="end" font-size="9.5" fill="#5c6773">${timestamp(maxT)}</text>`;
+
+  if (pts.length > 1) {
+    const line = pts.map(p => `${x(p.t).toFixed(1)},${y(p.scrap).toFixed(1)}`).join(" ");
+    const area = `${x(pts[0].t).toFixed(1)},130 ${line} ${x(pts[pts.length - 1].t).toFixed(1)},130`;
+    svg += `<polygon points="${area}" fill="rgba(185,28,28,0.12)"/>`;
+    svg += `<polyline fill="none" stroke="#b91c1c" stroke-width="1.8" points="${line}"/>`;
+  } else {
+    const p = pts[0];
+    svg += `<circle cx="${x(p.t)}" cy="${y(p.scrap)}" r="3.2" fill="#b91c1c"/>`;
+  }
+  get("scrapChart").innerHTML = svg;
+  get("trendMeta").textContent = `${pts.length} ticks tracked`;
+}
+
+function drawUnity() {
+  if (!unityState) return;
+  const s = unityState;
+  const t = s.elapsed_s;
+  const exp = s.expected_fill_ml || cfg.expected;
+  const start = Math.max(0, t - 300);
+
+  get("clockTag").textContent = `${timestamp(t)} / ${timestamp(cfg.end)}`;
+  const pctDone = Math.min(100, (t / cfg.end) * 100);
+  get("shiftFill").style.width = `${pctDone.toFixed(1)}%`;
+  get("shiftPct").textContent = `${pctDone.toFixed(1)}%`;
+  get("windowLabel").textContent = `${timestamp(start)} \u2013 ${timestamp(start + 300)}`;
+  get("snapClock").textContent = timestamp(t);
+
+  const st = get("stateTag");
+  const isRepair = s.status === "repair";
+  st.className = "state-tag " + (t >= cfg.end ? "done" : isRepair ? "repair" : s.low_streak > 0 ? "warn" : "run");
+  st.textContent = t >= cfg.end ? "Shift Complete"
+    : isRepair ? `Recalibrating (${s.repair_remaining_s}s)`
+    : s.paused ? "Paused in Unity"
+    : s.low_streak > 0 ? "Low-Fill Warning" : "Running";
+
+  get("kpiBottle").textContent = `#${s.bottle_id.toLocaleString()}`;
+  get("kpiThroughput").textContent = `${s.acceptable.toLocaleString()} acceptable · ${s.speed}x`;
+
+  const res = s.measured_fill_ml - exp;
+  get("kpiFill").textContent = `${s.measured_fill_ml.toFixed(2)} mL`;
+  get("kpiExpected").textContent = `Twin: ${exp.toFixed(1)} mL`;
+  get("kpiResidual").textContent = `${res >= 0 ? "+" : ""}${res.toFixed(2)} mL`;
+  get("kpiDrift").textContent = `Drift: ${(s.drift_rate || 0.2).toFixed(2)} mL/btl`;
+  updateGauge(s.measured_fill_ml, exp, s.tank_level);
+
+  const sCount = Math.min(3, s.low_streak);
+  get("kpiStreak").textContent = `${s.low_streak} / 3`;
+  for (let i = 1; i <= 3; i++)
+    get("led" + i).className = "led" + (sCount >= 3 || isRepair ? " trip" : i <= sCount ? " on" : "");
+  get("kpiStreakDetail").textContent = isRepair ? "Recalibrating valve" : `Alert below ${(exp - 3).toFixed(1)} mL`;
+
+  const tot = Math.max(1, s.acceptable + s.scrap);
+  const yieldPct = (s.acceptable / tot) * 100;
+  get("kpiScrap").textContent = s.scrap;
+  get("kpiYield").textContent = `Yield: ${yieldPct.toFixed(2)}% · False: ${s.false_pauses}`;
+
+  let recent = (s.recent || []).filter(r => r[0] >= start && r[0] <= t);
+  if (recent.length === 0 && s.measured_fill_ml !== undefined) recent = [[t, s.measured_fill_ml, s.event || ""]];
+
+  const vals30 = recent.slice(-30).map(r => r[1]);
+  const mean30 = vals30.reduce((a, b) => a + b, 0) / Math.max(1, vals30.length);
+  const sd30 = vals30.length > 1
+    ? Math.sqrt(vals30.reduce((a, v) => a + (v - mean30) ** 2, 0) / (vals30.length - 1))
+    : 0;
+  get("kpiMean").textContent = `${mean30.toFixed(2)} mL`;
+  get("kpiSd").textContent = `SD: ${sd30.toFixed(2)} mL · Fault: ${s.fault_active ? "ACTIVE" : "None"}`;
+
+  // Event Log rendered directly from Unity's persistent event_log
+  const evList = s.event_log || [];
+  get("eventCount").textContent = `${evList.length}`;
+  get("eventLog").innerHTML = evList.length
+    ? evList.map(ev => `<li class="${ev.kind || ""}"><span class="log-time">${timestamp(ev.time)}</span><br>${ev.text}</li>`).join("")
+    : `<li>No events recorded yet.</li>`;
+
+  get("liveTable").innerHTML = [
+    ["Active Policy (Unity)", s.policy],
+    ["Simulation Speed / State", `${s.speed}x (${s.paused ? "Paused" : s.status})`],
+    ["Shift Elapsed / Bottle", `${timestamp(t)} (#${s.bottle_id})`],
+    ["Acceptable / Scrap / False", `${s.acceptable} / ${s.scrap} / ${s.false_pauses}`],
+    ["Fault Status", s.fault_active ? "ACTIVE (Degrading)" : "Healthy / Cleared"],
+    ["Surge Tank Level", `${(s.tank_level ?? 92).toFixed(1)}%`]
+  ].map(([k, v]) => `<tr><td>${k}</td><td class="num">${v}</td></tr>`).join("");
+
+  renderMainChart(recent, start, t, exp, recent.filter(r => r[2]));
+  renderResidualBars(s.recent || recent, exp);
+  renderDistributionAndHistogram(s.recent || recent, exp);
+  renderScrapTrend();
+}
+
+async function pollUnity() {
+  try {
+    const res = await fetch(`${UNITY_URL}/state?ts=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (unityState && data.elapsed_s < unityState.elapsed_s) sessionHistory = [];
+    unityState = data;
+    syncCount++;
+
+    const lastPt = sessionHistory[sessionHistory.length - 1];
+    if (!lastPt || lastPt.t !== data.elapsed_s || lastPt.scrap !== data.scrap) {
+      sessionHistory.push({ t: data.elapsed_s, scrap: data.scrap, acceptable: data.acceptable });
+      if (sessionHistory.length > 300) sessionHistory.shift();
+    }
+
+    const pulse = syncCount % 2 === 0 ? "\u25cf" : "\u25cb";
+    get("connTag").textContent = `${pulse} Unity Live (${data.speed}x · ${data.policy} · #${data.bottle_id})`;
+    get("connTag").className = "tag live";
+    drawUnity();
+  } catch (err) {
+    get("connTag").textContent = "Waiting for Unity on :8001...";
+    get("connTag").className = "tag";
+    get("stateTag").textContent = "Offline";
+    get("stateTag").className = "state-tag done";
+  }
+}
+
+pollUnity();
+setInterval(pollUnity, 250);
+</script>
+</body>
+</html>
